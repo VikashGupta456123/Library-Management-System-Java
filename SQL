@@ -1,0 +1,20 @@
+-- Library Management System (MySQL) Schema & Seed Data
+
+CREATE DATABASE IF NOT EXISTS library_db
+    CHARACTER SET utf8mb4
+    COLLATE utf8mb4_unicode_ci;
+
+USE library_db;
+
+CREATE TABLE IF NOT EXISTS books (
+    id INT PRIMARY KEY,
+    title VARCHAR(255) NOT NULL,
+    author VARCHAR(255) NOT NULL,
+    is_issued BOOLEAN NOT NULL DEFAULT FALSE,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+INSERT IGNORE INTO books (id, title, author, is_issued) VALUES
+    (101, 'Java Programming', 'James Gosling', FALSE),
+    (102, 'Clean Code', 'Robert C. Martin', FALSE),
+    (103, 'Data Structures', 'Narasimha Karumanchi', FALSE);
