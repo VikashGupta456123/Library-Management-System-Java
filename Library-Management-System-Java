@@ -6,44 +6,39 @@ import java.sql.SQLException;
 import java.util.Scanner;
 
 public class LibraryManagementSystem {
-    private static final String DB_URL =
-            "jdbc:mysql://localhost:3306/library_db?useSSL=false&serverTimezone=UTC";
-    private static final String DB_USER = "root";
-    private static final String DB_PASS = "your_password";
-
-    private static final Scanner scanner = new Scanner(System.in);
+    private static final String DB_URL = env("LIBRARY_DB_URL",
+            "jdbc:mysql://localhost:3306/library_db?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC");
+    private static final String DB_USER = env("LIBRARY_DB_USER", "root");
+    private static final String DB_PASS = env("LIBRARY_DB_PASSWORD", "");
+    private static final Scanner SCANNER = new Scanner(System.in);
 
     public static void main(String[] args) {
-        try {
-            Class.forName("com.mysql.cj.jdbc.Driver");
-        } catch (ClassNotFoundException e) {
-            System.out.println("MySQL JDBC Driver not found. Add mysql-connector-j to classpath.");
+        try (Connection ignored = getConnection()) {
+            System.out.println("Connected to library_db.");
+        } catch (SQLException e) {
+            System.err.println("Cannot connect to MySQL. Check server, schema and LIBRARY_DB_* environment variables.");
+            System.err.println("Details: " + e.getMessage());
             return;
         }
 
         while (true) {
-            System.out.println("\n=== Library Management System (MySQL) ===");
-            System.out.println("1. View All Books");
-            System.out.println("2. Add a New Book");
-            System.out.println("3. Issue a Book");
-            System.out.println("4. Return a Book");
-            System.out.println("5. Exit");
+            System.out.println("\n=== Library Management System ===");
+            System.out.println("1. View all books\n2. Add a book\n3. Issue a book\n4. Return a book\n5. Exit");
             System.out.print("Enter your choice: ");
-
-            int choice = readInt();
-
-            switch (choice) {
+            switch (readInt()) {
                 case 1 -> viewBooks();
                 case 2 -> addBook();
-                case 3 -> issueBook();
-                case 4 -> returnBook();
-                case 5 -> {
-                    System.out.println("Thank you for using Library Management System!");
-                    return;
-                }
-                default -> System.out.println("Invalid choice! Please try again.");
+                case 3 -> updateIssueStatus(true);
+                case 4 -> updateIssueStatus(false);
+                case 5 -> { System.out.println("Goodbye!"); return; }
+                default -> System.out.println("Invalid choice.");
             }
         }
+    }
+
+    private static String env(String key, String fallback) {
+        String value = System.getenv(key);
+        return value == null ? fallback : value;
     }
 
     private static Connection getConnection() throws SQLException {
@@ -52,129 +47,68 @@ public class LibraryManagementSystem {
 
     private static int readInt() {
         while (true) {
-            String input = scanner.nextLine().trim();
-            try {
-                return Integer.parseInt(input);
-            } catch (NumberFormatException e) {
-                System.out.print("Please enter a valid number: ");
-            }
+            try { return Integer.parseInt(SCANNER.nextLine().trim()); }
+            catch (NumberFormatException e) { System.out.print("Enter a valid number: "); }
         }
     }
 
     private static void viewBooks() {
         String sql = "SELECT id, title, author, is_issued FROM books ORDER BY id";
-        System.out.println("\n--- Available & Issued Books ---");
-
-        try (Connection conn = getConnection();
-             PreparedStatement stmt = conn.prepareStatement(sql);
-             ResultSet rs = stmt.executeQuery()) {
-
-            boolean hasRows = false;
-            while (rs.next()) {
-                hasRows = true;
-                int id = rs.getInt("id");
-                String title = rs.getString("title");
-                String author = rs.getString("author");
-                String status = rs.getBoolean("is_issued") ? "Issued" : "Available";
-                System.out.println("ID: " + id + " | Title: " + title
-                        + " | Author: " + author + " | Status: " + status);
+        try (Connection connection = getConnection();
+             PreparedStatement statement = connection.prepareStatement(sql);
+             ResultSet results = statement.executeQuery()) {
+            boolean found = false;
+            while (results.next()) {
+                found = true;
+                System.out.printf("%d | %s | %s | %s%n", results.getInt("id"),
+                        results.getString("title"), results.getString("author"),
+                        results.getBoolean("is_issued") ? "Issued" : "Available");
             }
-            if (!hasRows) {
-                System.out.println("No books found in the database.");
-            }
-        } catch (SQLException e) {
-            System.out.println("Database error while fetching books: " + e.getMessage());
-        }
+            if (!found) System.out.println("No books found.");
+        } catch (SQLException e) { reportDatabaseError(e); }
     }
 
     private static void addBook() {
-        System.out.print("Enter Book ID: ");
+        System.out.print("Book ID: ");
         int id = readInt();
-        System.out.print("Enter Book Title: ");
-        String title = scanner.nextLine().trim();
-        System.out.print("Enter Author Name: ");
-        String author = scanner.nextLine().trim();
-
+        System.out.print("Title: ");
+        String title = SCANNER.nextLine().trim();
+        System.out.print("Author: ");
+        String author = SCANNER.nextLine().trim();
+        if (title.isBlank() || author.isBlank()) {
+            System.out.println("Title and author are required.");
+            return;
+        }
         String sql = "INSERT INTO books (id, title, author, is_issued) VALUES (?, ?, ?, FALSE)";
-
-        try (Connection conn = getConnection();
-             PreparedStatement stmt = conn.prepareStatement(sql)) {
-
-            stmt.setInt(1, id);
-            stmt.setString(2, title);
-            stmt.setString(3, author);
-            stmt.executeUpdate();
-            System.out.println("Book added successfully!");
+        try (Connection connection = getConnection();
+             PreparedStatement statement = connection.prepareStatement(sql)) {
+            statement.setInt(1, id);
+            statement.setString(2, title);
+            statement.setString(3, author);
+            statement.executeUpdate();
+            System.out.println("Book added.");
         } catch (SQLException e) {
-            if ("23000".equals(e.getSQLState())) {
-                System.out.println("A book with ID " + id + " already exists.");
-            } else {
-                System.out.println("Database error while adding book: " + e.getMessage());
-            }
+            if ("23000".equals(e.getSQLState())) System.out.println("That book ID already exists.");
+            else reportDatabaseError(e);
         }
     }
 
-    private static void issueBook() {
-        System.out.print("Enter Book ID to issue: ");
+    private static void updateIssueStatus(boolean issue) {
+        System.out.print("Book ID: ");
         int id = readInt();
-
-        String selectSql = "SELECT is_issued FROM books WHERE id = ?";
-        String updateSql = "UPDATE books SET is_issued = TRUE WHERE id = ?";
-
-        try (Connection conn = getConnection();
-             PreparedStatement selectStmt = conn.prepareStatement(selectSql)) {
-
-            selectStmt.setInt(1, id);
-            try (ResultSet rs = selectStmt.executeQuery()) {
-                if (!rs.next()) {
-                    System.out.println("Book not found!");
-                    return;
-                }
-                if (rs.getBoolean("is_issued")) {
-                    System.out.println("Sorry, this book is already issued.");
-                    return;
-                }
-            }
-
-            try (PreparedStatement updateStmt = conn.prepareStatement(updateSql)) {
-                updateStmt.setInt(1, id);
-                updateStmt.executeUpdate();
-                System.out.println("Book issued successfully!");
-            }
-        } catch (SQLException e) {
-            System.out.println("Database error while issuing book: " + e.getMessage());
-        }
+        String sql = "UPDATE books SET is_issued = ? WHERE id = ? AND is_issued = ?";
+        try (Connection connection = getConnection();
+             PreparedStatement statement = connection.prepareStatement(sql)) {
+            statement.setBoolean(1, issue);
+            statement.setInt(2, id);
+            statement.setBoolean(3, !issue);
+            int changed = statement.executeUpdate();
+            if (changed == 1) System.out.println(issue ? "Book issued." : "Book returned.");
+            else System.out.println("Book not found or its current status does not allow this action.");
+        } catch (SQLException e) { reportDatabaseError(e); }
     }
 
-    private static void returnBook() {
-        System.out.print("Enter Book ID to return: ");
-        int id = readInt();
-
-        String selectSql = "SELECT is_issued FROM books WHERE id = ?";
-        String updateSql = "UPDATE books SET is_issued = FALSE WHERE id = ?";
-
-        try (Connection conn = getConnection();
-             PreparedStatement selectStmt = conn.prepareStatement(selectSql)) {
-
-            selectStmt.setInt(1, id);
-            try (ResultSet rs = selectStmt.executeQuery()) {
-                if (!rs.next()) {
-                    System.out.println("Book not found!");
-                    return;
-                }
-                if (!rs.getBoolean("is_issued")) {
-                    System.out.println("This book was not issued.");
-                    return;
-                }
-            }
-
-            try (PreparedStatement updateStmt = conn.prepareStatement(updateSql)) {
-                updateStmt.setInt(1, id);
-                updateStmt.executeUpdate();
-                System.out.println("Book returned successfully!");
-            }
-        } catch (SQLException e) {
-            System.out.println("Database error while returning book: " + e.getMessage());
-        }
+    private static void reportDatabaseError(SQLException e) {
+        System.err.println("Database operation failed: " + e.getMessage());
     }
 }
